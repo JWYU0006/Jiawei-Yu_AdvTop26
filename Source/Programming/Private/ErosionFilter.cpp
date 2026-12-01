@@ -101,3 +101,69 @@ FVector4d FErosionFilter::PhacelleNoise(const FVector2d& P, const FVector2d& Nor
 	const FVector2d Normalized = Interpolated / Magnitude;
 	return FVector4d(Normalized.X, Normalized.Y, SideDir.X, SideDir.Y);
 }
+
+FVector4d FErosionFilter::Erode(
+	const FVector2d& P, const FVector3d& InputHeightAndSlope, double FadeTarget, const FErosionSettings& Settings, double& OutRidgeMap)
+{
+	double Strength = Settings.Strength * Settings.Scale;
+	FadeTarget = FMath::Clamp(FadeTarget, -1.0, 1.0);
+
+	FVector3d HeightAndSlope = InputHeightAndSlope;
+	double Frequency = 1.0 / (Settings.Scale * Settings.CellScale);
+	const FVector2d InputSlope(InputHeightAndSlope.Y, InputHeightAndSlope.Z);
+	const double SlopeLength = FMath::Max(InputSlope.Size(), 1e-10);
+	double Magnitude = 0.0;
+	double RoundingMultiplier = 1.0;
+
+	// Mask from 0 (flat: fade to FadeTarget) to 1 (sloped: full gullies), accumulated over all octaves
+	const double RoundingForInput = FMath::Lerp(Settings.CreaseRounding, Settings.RidgeRounding, Clamp01(FadeTarget + 0.5))
+		* Settings.InputRoundingMultiplier;
+	double CombiMask = EaseOut(SmoothStart(SlopeLength * Settings.InputOnset, RoundingForInput * Settings.InputOnset));
+
+	double RidgeMapCombiMask = EaseOut(SlopeLength * Settings.RidgeMapInputOnset);
+	double RidgeMapFadeTarget = FadeTarget;
+
+	// Slope used to orient the gullies: mix of the real slope and the assumed slope length
+	const FVector2d AssumedSlope = InputSlope / SlopeLength * Settings.AssumedSlope;
+	FVector2d GullySlope = InputSlope + (AssumedSlope - InputSlope) * Settings.AssumedSlopeAmount;
+
+	for (int32 i = 0; i < Settings.Octaves; ++i)
+	{
+		const FVector4d Phacelle = PhacelleNoise(P * Frequency, SafeNormalize(GullySlope), Settings.CellScale, 0.25, Settings.Normalization);
+		// Times Frequency since P was scaled by it (chain rule), negated since slopes point downhill
+		const FVector2d SideDir = FVector2d(Phacelle.Z, Phacelle.W) * -Frequency;
+		// How steep this octave's gullies are at P, from 0 to 1
+		const double Sloping = FMath::Abs(Phacelle.Y);
+
+		// Let this octave bend the next octaves' directions: this is what creates branching
+		GullySlope += SideDir * (FMath::Sign(Phacelle.Y) * Strength * Settings.GullyWeight);
+
+		// Height in X (-1 to 1), derivative in YZ
+		const FVector3d Gullies(Phacelle.X, Phacelle.Y * SideDir.X, Phacelle.Y * SideDir.Y);
+		// Flat areas fade towards FadeTarget instead of getting gullies
+		const FVector3d FadeTo(FadeTarget, 0.0, 0.0);
+		const FVector3d FadedGullies = FadeTo + (Gullies * Settings.GullyWeight - FadeTo) * CombiMask;
+		HeightAndSlope += FadedGullies * Strength;
+		Magnitude += Strength;
+
+		// This octave's ridges and creases become the targets for the next octave
+		FadeTarget = FadedGullies.X;
+
+		// Flat spots of this octave (its ridges and creases) also mask the next octaves
+		const double RoundingForOctave = FMath::Lerp(Settings.CreaseRounding, Settings.RidgeRounding, Clamp01(Phacelle.X + 0.5))
+			* RoundingMultiplier;
+		const double NewMask = EaseOut(SmoothStart(Sloping * Settings.OctaveOnset, RoundingForOctave * Settings.OctaveOnset));
+		CombiMask = PowInv(CombiMask, Settings.Detail) * NewMask;
+
+		RidgeMapFadeTarget = FMath::Lerp(RidgeMapFadeTarget, Gullies.X, RidgeMapCombiMask);
+		RidgeMapCombiMask *= EaseOut(Sloping * Settings.RidgeMapOctaveOnset);
+
+		Strength *= Settings.Gain;
+		Frequency *= Settings.Lacunarity;
+		RoundingMultiplier *= Settings.OctaveRoundingMultiplier;
+	}
+
+	OutRidgeMap = RidgeMapFadeTarget * (1.0 - RidgeMapCombiMask);
+	const FVector3d Delta = HeightAndSlope - InputHeightAndSlope;
+	return FVector4d(Delta.X, Delta.Y, Delta.Z, Magnitude);
+}
