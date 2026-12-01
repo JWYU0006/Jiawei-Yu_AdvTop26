@@ -68,12 +68,11 @@ protected:
 	// Function that generate a cube face based on CubeFaceResolution
 	void GenerateCubeFace(ECubePlanetFace Face, FDynamicMesh3& FaceMesh) const;
 
-	// Terrain height (cm) above the base radius, sampled by a unit direction
-	float GetTerrainHeight(const FVector& Direction) const;
-	// Surface normal 
-	FVector GetTerrainNormal(const FVector& Direction) const;
-	// Terrain height before ocean flattening, used for both shape and color
-	float GetRawTerrainHeight(const FVector& Direction) const;
+	// Terrain before ocean flattening. X = height (cm), YZW = 3D gradient with respect to the direction
+	FVector4d GetRawTerrain(const FVector& Direction) const;
+	// Surface normal from the gradient, flat at the ocean surface
+	FVector GetTerrainNormal(const FVector& Direction, const FVector4d& Terrain) const;
+
 	FLinearColor GetTerrainColor(float RawHeight) const;
 
 #if WITH_EDITOR

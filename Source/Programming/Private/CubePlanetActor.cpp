@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "CubePlanetActor.h"
+#include "ErosionFilter.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DrawDebugHelpers.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -136,11 +137,12 @@ void ACubePlanetActor::GenerateCubeFace(ECubePlanetFace Face, FDynamicMesh3& Fac
 			v = FMath::Tan(v * UE_PI / 4.0f);
 			// When axis points toward the camera, the vertices are always arranged from bottom-right to top-left.
 			const FVector Direction = (FaceNormal + AxisA * u + AxisB * v).GetSafeNormal();
-			const float RawHeight = GetRawTerrainHeight(Direction);
+			const FVector4d Terrain = GetRawTerrain(Direction);
+			const float RawHeight = Terrain.X;
 			const FVector Vertex = Direction * (PlanetRadiusSize + FMath::Max(RawHeight, SeaLevel));
 			Vertices.Add(Vertex);
 			UVs.Add(FVector2f(x, y));
-			Normals.Add(GetTerrainNormal(Direction));
+			Normals.Add(GetTerrainNormal(Direction, Terrain));
 			Colors.Add(GetTerrainColor(RawHeight));
 		}
 	}
@@ -193,39 +195,33 @@ void ACubePlanetActor::GenerateCubeFace(ECubePlanetFace Face, FDynamicMesh3& Fac
 	}
 }
 
-float ACubePlanetActor::GetRawTerrainHeight(const FVector& Direction) const
+FVector4d ACubePlanetActor::GetRawTerrain(const FVector& Direction) const
 {
-	// Low frequency, large amplitude; decides where continents and ocean basins are
-	const float Continent = FMath::PerlinNoise3D(Direction * ContinentFrequency + ContinentOffset) * ContinentAmplitude;
-	// High frequency, low amplitude; hills and details on top of continents
-	const float Detail = FMath::PerlinNoise3D(Direction * DetailFrequency + DetailOffset) * DetailAmplitude;
+	// Chain rule: sampling at Direction * Frequency scales the gradient by Frequency
+	auto Layer = [&Direction](double Frequency, double Amplitude, const FVector& Offset)
+	{
+		const FVector4d N = FErosionFilter::Noised3D(Direction * Frequency + Offset);
+		return FVector4d(N.X * Amplitude, N.Y * Frequency * Amplitude, N.Z * Frequency * Amplitude, N.W * Frequency * Amplitude);
+	};
+	// Low frequency, large amplitude: continents and ocean basins
+	const FVector4d Continent = Layer(ContinentFrequency, ContinentAmplitude, ContinentOffset);
+	// Higher frequency, smaller amplitude: hills on the continents
+	const FVector4d Detail = Layer(DetailFrequency, DetailAmplitude, DetailOffset);
 	return Continent + Detail;
 }
 
-float ACubePlanetActor::GetTerrainHeight(const FVector& Direction) const
+FVector ACubePlanetActor::GetTerrainNormal(const FVector& Direction, const FVector4d& Terrain) const
 {
-	// Flatten everything below sea level into the ocean surface
-	return FMath::Max(GetRawTerrainHeight(Direction), SeaLevel);
-}
-
-FVector ACubePlanetActor::GetTerrainNormal(const FVector& Direction) const
-{
-	// Step size for finite difference, in unit-sphere space
-	constexpr double Epsilon = 0.001;
-	const FVector StepX(Epsilon, 0.0, 0.0);
-	const FVector StepY(0.0, Epsilon, 0.0);
-	const FVector StepZ(0.0, 0.0, Epsilon);
-	// 1. 3D gradient of the height, by central difference along each axis
-	const FVector Gradient(
-		(GetTerrainHeight(Direction + StepX) - GetTerrainHeight(Direction - StepX)) / (2.0 * Epsilon),
-		(GetTerrainHeight(Direction + StepY) - GetTerrainHeight(Direction - StepY)) / (2.0 * Epsilon),
-		(GetTerrainHeight(Direction + StepZ) - GetTerrainHeight(Direction - StepZ)) / (2.0 * Epsilon)
-	);
-	// 2. Remove the radial part, keep only the slope along the surface
+	// Below sea level the surface is the flat ocean
+	if (Terrain.X < SeaLevel)
+	{
+		return Direction;
+	}
+	const FVector Gradient(Terrain.Y, Terrain.Z, Terrain.W);
+	// Keep only the slope along the surface
 	const FVector SurfaceGradient = Gradient - FVector::DotProduct(Gradient, Direction) * Direction;
-	// 3. Gradient is height change per radian, divide by radius to get height change per cm  
-	const double Radius = PlanetRadiusSize + GetTerrainHeight(Direction);
-	// 4. Normal = up - slope
+	// Gradient is height change per unit of direction, divide by radius for height change per cm
+	const double Radius = PlanetRadiusSize + Terrain.X;
 	return (Direction - SurfaceGradient / Radius).GetSafeNormal();
 }
 

@@ -16,10 +16,12 @@ FVector3d FErosionFilter::Noised(const FVector2d& P)
 	// Integer cell and position inside the cell
 	const FVector2d I(FMath::FloorToDouble(P.X), FMath::FloorToDouble(P.Y));
 	const FVector2d F = P - I;
+	
 
 	// Quintic fade curve and its derivative
-	auto Fade = [](double T) { return T * T * T * (T * (T * 6.0 - 15.0) + 10.0); };
 	auto FadeDerivative = [](double T) { return 30.0 * T * T * (T * (T - 2.0) + 1.0); };
+
+	// Quintic fade curve and its derivative
 	const FVector2d U(Fade(F.X), Fade(F.Y));
 	const FVector2d DU(FadeDerivative(F.X), FadeDerivative(F.Y));
 
@@ -166,4 +168,68 @@ FVector4d FErosionFilter::Erode(
 	OutRidgeMap = RidgeMapFadeTarget * (1.0 - RidgeMapCombiMask);
 	const FVector3d Delta = HeightAndSlope - InputHeightAndSlope;
 	return FVector4d(Delta.X, Delta.Y, Delta.Z, Magnitude);
+}
+
+FVector3d FErosionFilter::Hash3D(const FVector3d& P)
+{
+	// Common sine-based hash used in many Shadertoy shaders
+	const FVector3d Q(
+		FVector3d::DotProduct(P, FVector3d(127.1, 311.7, 74.7)),
+		FVector3d::DotProduct(P, FVector3d(269.5, 183.3, 246.1)),
+		FVector3d::DotProduct(P, FVector3d(113.5, 271.9, 124.6)));
+	return FVector3d(
+		-1.0 + 2.0 * FMath::Frac(FMath::Sin(Q.X) * 43758.5453123),
+		-1.0 + 2.0 * FMath::Frac(FMath::Sin(Q.Y) * 43758.5453123),
+		-1.0 + 2.0 * FMath::Frac(FMath::Sin(Q.Z) * 43758.5453123));
+}
+
+FVector4d FErosionFilter::Noised3D(const FVector3d& P)
+{
+	const FVector3d I(FMath::FloorToDouble(P.X), FMath::FloorToDouble(P.Y), FMath::FloorToDouble(P.Z));
+	const FVector3d F = P - I;
+	const FVector3d U(Fade(F.X), Fade(F.Y), Fade(F.Z));
+	const FVector3d DU(FadeDerivative(F.X), FadeDerivative(F.Y), FadeDerivative(F.Z));
+
+	// 8 cube corners, named by offset: A=000 B=100 C=010 D=110 E=001 F=101 G=011 H=111
+	const FVector3d GA = Hash3D(I + FVector3d(0, 0, 0));
+	const FVector3d GB = Hash3D(I + FVector3d(1, 0, 0));
+	const FVector3d GC = Hash3D(I + FVector3d(0, 1, 0));
+	const FVector3d GD = Hash3D(I + FVector3d(1, 1, 0));
+	const FVector3d GE = Hash3D(I + FVector3d(0, 0, 1));
+	const FVector3d GF = Hash3D(I + FVector3d(1, 0, 1));
+	const FVector3d GG = Hash3D(I + FVector3d(0, 1, 1));
+	const FVector3d GH = Hash3D(I + FVector3d(1, 1, 1));
+
+	const double VA = FVector3d::DotProduct(GA, F - FVector3d(0, 0, 0));
+	const double VB = FVector3d::DotProduct(GB, F - FVector3d(1, 0, 0));
+	const double VC = FVector3d::DotProduct(GC, F - FVector3d(0, 1, 0));
+	const double VD = FVector3d::DotProduct(GD, F - FVector3d(1, 1, 0));
+	const double VE = FVector3d::DotProduct(GE, F - FVector3d(0, 0, 1));
+	const double VF = FVector3d::DotProduct(GF, F - FVector3d(1, 0, 1));
+	const double VG = FVector3d::DotProduct(GG, F - FVector3d(0, 1, 1));
+	const double VH = FVector3d::DotProduct(GH, F - FVector3d(1, 1, 1));
+
+	// Trilinear blend coefficients: K1-K3 single axis, K4-K6 axis pairs, K7 all three
+	const double K1 = VB - VA;
+	const double K2 = VC - VA;
+	const double K3 = VE - VA;
+	const double K4 = VA - VB - VC + VD; // XY
+	const double K5 = VA - VC - VE + VG; // YZ
+	const double K6 = VA - VB - VE + VF; // ZX
+	const double K7 = -VA + VB + VC - VD + VE - VF - VG + VH; // XYZ
+
+	const double Value = VA + U.X * K1 + U.Y * K2 + U.Z * K3 + U.X * U.Y * K4 + U.Y * U.Z * K5 + U.Z * U.X * K6 + U.X * U.Y * U.Z * K7;
+
+	// Product rule, part 1: the same blend applied to the corner gradients
+	const FVector3d GradientBlend = GA + (GB - GA) * U.X + (GC - GA) * U.Y + (GE - GA) * U.Z
+		+ (GA - GB - GC + GD) * (U.X * U.Y) + (GA - GC - GE + GG) * (U.Y * U.Z) + (GA - GB - GE + GF) * (U.Z * U.X)
+		+ (-GA + GB + GC - GD + GE - GF - GG + GH) * (U.X * U.Y * U.Z);
+	// Product rule, part 2: derivative of the blend weights along each axis
+	const FVector3d WeightDerivative(
+		DU.X * (K1 + U.Y * K4 + U.Z * K6 + U.Y * U.Z * K7),
+		DU.Y * (K2 + U.Z * K5 + U.X * K4 + U.Z * U.X * K7),
+		DU.Z * (K3 + U.X * K6 + U.Y * K5 + U.X * U.Y * K7));
+
+	const FVector3d Gradient = GradientBlend + WeightDerivative;
+	return FVector4d(Value, Gradient.X, Gradient.Y, Gradient.Z);
 }

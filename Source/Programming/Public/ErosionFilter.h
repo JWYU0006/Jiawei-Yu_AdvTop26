@@ -95,24 +95,40 @@ public:
 	static FVector4d Erode(
 		const FVector2d& P, const FVector3d& InputHeightAndSlope, double FadeTarget, const FErosionSettings& Settings, double& OutRidgeMap);
 
+	// 3D gradient noise, value in about [-1, 1].
+	// Returns X = value, YZW = 3D gradient
+	static FVector4d Noised3D(const FVector3d& P);
+
 private:
 	// Pseudo-random vector in [-1, 1] for a grid point
 	static FVector2d Hash(const FVector2d& X);
-	
+
 	static double Clamp01(double T) { return FMath::Clamp(T, 0.0, 1.0); }
 	// Flip, raise to a power, flip back: pushes values towards 1
 	static double PowInv(double T, double Power) { return 1.0 - FMath::Pow(1.0 - Clamp01(T), Power); }
 	// Rises quickly, then flattens out at 1
-	static double EaseOut(double T) { const double V = 1.0 - Clamp01(T); return 1.0 - V * V; }
+	static double EaseOut(double T)
+	{
+		const double V = 1.0 - Clamp01(T);
+		return 1.0 - V * V;
+	}
+
 	// Linear, but with a smooth quadratic start of the given width
 	static double SmoothStart(double T, double Smoothing)
 	{
 		return T >= Smoothing ? T - 0.5 * Smoothing : 0.5 * T * T / Smoothing;
 	}
+
 	// Normalize, but leave near-zero vectors unchanged instead of dividing by zero
 	static FVector2d SafeNormalize(const FVector2d& N)
 	{
 		const double Length = N.Size();
 		return Length > 1e-10 ? N / Length : N;
 	}
+
+	// Quintic fade curve, smooth at 0 and 1, and its derivative
+	static double Fade(double T) { return T * T * T * (T * (T * 6.0 - 15.0) + 10.0); }
+	static double FadeDerivative(double T) { return 30.0 * T * T * (T * (T - 2.0) + 1.0); }
+	// Pseudo-random vector in [-1, 1] for a 3D grid point
+	static FVector3d Hash3D(const FVector3d& P);
 };
