@@ -46,6 +46,12 @@ class PROGRAMMING_API ACubePlanetActor : public AActor
 	float ContinentAmplitude = 600.0f;
 	UPROPERTY(EditAnywhere, Category = "CubePlanet|Terrain")
 	float SeaLevel = 0.0f;
+	// Show raw 3D Phacelle stripes instead of terrain color
+	UPROPERTY(EditAnywhere, Category = "CubePlanet|Debug")
+	bool bDebugPhacelle = false;
+	// Number of Phacelle cells per unit of the unit sphere
+	UPROPERTY(EditAnywhere, Category = "CubePlanet|Debug", meta = (ClampMin = "0.1"))
+	float DebugCellFrequency = 10.0f;
 
 	FVector DetailOffset = FVector::ZeroVector;
 	FVector ContinentOffset = FVector::ZeroVector;
@@ -81,4 +87,6 @@ protected:
 
 	UFUNCTION(CallInEditor, Category = "CubePlanet")
 	void GeneratePlanet();
+	
+	FLinearColor GetPhacelleDebugColor(const FVector& Direction, const FVector4d& Terrain) const;
 };

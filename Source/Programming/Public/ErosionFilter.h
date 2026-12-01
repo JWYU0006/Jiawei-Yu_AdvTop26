@@ -72,6 +72,16 @@ struct PROGRAMMING_API FErosionSettings
 	double Gain = 0.5;
 };
 
+// Result of the 3D Phacelle noise
+struct FPhacelleSample3D
+{
+	// Normalized cosine and sine waves
+	double Cos = 1.0;
+	double Sin = 0.0;
+	// Perpendicular to the stripes, in the tangent plane. Multiply onto Sin to get the derivative of Cos.
+	FVector3d SideDir = FVector3d::ZeroVector;
+};
+
 // Stateless math functions. Horizontal coordinates and heights must use the same units.
 // Height-and-slope vectors: X = height, Y = dh/dx, Z = dh/dy
 class PROGRAMMING_API FErosionFilter
@@ -98,6 +108,11 @@ public:
 	// 3D gradient noise, value in about [-1, 1].
 	// Returns X = value, YZW = 3D gradient
 	static FVector4d Noised3D(const FVector3d& P);
+
+	// 3D version: jittered cells in 3D space, stripes along NormDir in the tangent plane of SurfaceNormal.
+	// NormDir and SurfaceNormal must be normalized and perpendicular to each other.
+	static FPhacelleSample3D PhacelleNoise3D(
+		const FVector3d& P, const FVector3d& NormDir, const FVector3d& SurfaceNormal, double Frequency, double Offset, double Normalization);
 
 private:
 	// Pseudo-random vector in [-1, 1] for a grid point

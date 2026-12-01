@@ -16,7 +16,7 @@ FVector3d FErosionFilter::Noised(const FVector2d& P)
 	// Integer cell and position inside the cell
 	const FVector2d I(FMath::FloorToDouble(P.X), FMath::FloorToDouble(P.Y));
 	const FVector2d F = P - I;
-	
+
 
 	// Quintic fade curve and its derivative
 	auto FadeDerivative = [](double T) { return 30.0 * T * T * (T * (T - 2.0) + 1.0); };
@@ -102,6 +102,58 @@ FVector4d FErosionFilter::PhacelleNoise(const FVector2d& P, const FVector2d& Nor
 	const double Magnitude = FMath::Max(1.0 - Normalization, Interpolated.Size());
 	const FVector2d Normalized = Interpolated / Magnitude;
 	return FVector4d(Normalized.X, Normalized.Y, SideDir.X, SideDir.Y);
+}
+
+FPhacelleSample3D FErosionFilter::PhacelleNoise3D(
+	const FVector3d& P, const FVector3d& NormDir, const FVector3d& SurfaceNormal, double Frequency, double Offset, double Normalization)
+{
+	FPhacelleSample3D Result;
+	// In the tangent plane, perpendicular to the stripes. On a flat plane with normal +Z this equals the 2D (-y, x)
+	Result.SideDir = FVector3d::CrossProduct(SurfaceNormal, NormDir) * Frequency * UE_DOUBLE_TWO_PI;
+	const double PhaseOffset = Offset * UE_DOUBLE_TWO_PI;
+
+	const FVector3d PInt(FMath::FloorToDouble(P.X), FMath::FloorToDouble(P.Y), FMath::FloorToDouble(P.Z));
+	const FVector3d PFrac = P - PInt;
+
+	FVector2d PhaseDir = FVector2d::ZeroVector;
+	double WeightSum = 0.0;
+	// 4x4x4 cells around P: any cell further away is at least 1.5 units from P
+	for (int32 i = -1; i <= 2; ++i)
+	{
+		for (int32 j = -1; j <= 2; ++j)
+		{
+			for (int32 k = -1; k <= 2; ++k)
+			{
+				const FVector3d GridOffset(i, j, k);
+				const FVector3d RandomOffset = Hash3D(PInt + GridOffset) * 0.5;
+				const FVector3d VectorFromCellPoint = PFrac - GridOffset - RandomOffset;
+
+				// Weight is zero beyond distance 1.5: skip the exp and trig for those cells
+				const double SqrDist = VectorFromCellPoint.SizeSquared();
+				if (SqrDist >= 2.25)
+				{
+					continue;
+				}
+				const double Weight = FMath::Max(0.0, FMath::Exp(-SqrDist * 2.0) - 0.01111);
+				WeightSum += Weight;
+
+				const double WaveInput = FVector3d::DotProduct(VectorFromCellPoint, Result.SideDir) + PhaseOffset;
+				PhaseDir += FVector2d(FMath::Cos(WaveInput), FMath::Sin(WaveInput)) * Weight;
+			}
+		}
+	}
+
+	// In 3D the nearest cell point can be up to sqrt(3) away, so in rare cases every weight is zero
+	if (WeightSum <= 0.0)
+	{
+		return Result;
+	}
+
+	const FVector2d Interpolated = PhaseDir / WeightSum;
+	const double Magnitude = FMath::Max(1.0 - Normalization, Interpolated.Size());
+	Result.Cos = Interpolated.X / Magnitude;
+	Result.Sin = Interpolated.Y / Magnitude;
+	return Result;
 }
 
 FVector4d FErosionFilter::Erode(

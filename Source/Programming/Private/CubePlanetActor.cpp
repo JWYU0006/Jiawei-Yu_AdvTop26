@@ -43,7 +43,9 @@ void ACubePlanetActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyCha
 		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, NoiseSeed) ||
 		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, ContinentFrequency) ||
 		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, ContinentAmplitude) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, SeaLevel))
+		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, SeaLevel) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, bDebugPhacelle) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(ACubePlanetActor, DebugCellFrequency))
 	{
 		GeneratePlanet();
 	}
@@ -143,7 +145,8 @@ void ACubePlanetActor::GenerateCubeFace(ECubePlanetFace Face, FDynamicMesh3& Fac
 			Vertices.Add(Vertex);
 			UVs.Add(FVector2f(x, y));
 			Normals.Add(GetTerrainNormal(Direction, Terrain));
-			Colors.Add(GetTerrainColor(RawHeight));
+			// Colors.Add(GetTerrainColor(RawHeight));
+			Colors.Add(bDebugPhacelle ? GetPhacelleDebugColor(Direction, Terrain) : GetTerrainColor(RawHeight));
 		}
 	}
 
@@ -246,4 +249,18 @@ FLinearColor ACubePlanetActor::GetTerrainColor(const float RawHeight) const
 		return FMath::Lerp(FLinearColor(0.2f, 0.5f, 0.15f), FLinearColor(0.4f, 0.3f, 0.2f), Altitude / 0.6f);
 	}
 	return FLinearColor(0.95f, 0.95f, 0.95f); // Snow
+}
+
+FLinearColor ACubePlanetActor::GetPhacelleDebugColor(const FVector& Direction, const FVector4d& Terrain) const
+{
+	const FVector3d Gradient(Terrain.Y, Terrain.Z, Terrain.W);
+	// Downhill along the surface: the tangent part of the gradient, negated
+	const FVector3d Downhill = -(Gradient - FVector3d::DotProduct(Gradient, Direction) * Direction);
+
+	const double CellScale = 0.7;
+	const FPhacelleSample3D Phacelle = FErosionFilter::PhacelleNoise3D(
+		Direction * DebugCellFrequency, Downhill.GetSafeNormal(), Direction, CellScale, 0.25, 0.5);
+
+	const float Gray = Phacelle.Cos * 0.5 + 0.5;
+	return FLinearColor(Gray, Gray, Gray);
 }
